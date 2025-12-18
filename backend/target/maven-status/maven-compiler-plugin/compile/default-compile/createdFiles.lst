@@ -1,0 +1,4 @@
+com\ticketprinter\service\GenerateService.class
+com\ticketprinter\service\PrintService.class
+com\ticketprinter\controller\TicketController.class
+com\ticketprinter\TicketPrinterApplication.class
