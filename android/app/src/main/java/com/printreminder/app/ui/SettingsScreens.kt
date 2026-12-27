@@ -42,7 +42,7 @@ import java.util.UUID
 
 @Composable
 fun PrinterScreen(vm: Vm, s: Settings) = Page {
-    Text("Printer", style = MaterialTheme.typography.headlineSmall)
+    Title("Printer")
     Sheet { PrinterSetup(vm, s) }
 }
 
@@ -111,7 +111,7 @@ private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) 
         Row(Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium); Label(if (open) "Close" else "Open")
         }
-        if (open) Column(Modifier.padding(top = 12.dp), Arrangement.spacedBy(12.dp), content = content)
+        if (open) Column(Modifier.arrive(always = true).padding(top = 12.dp), Arrangement.spacedBy(12.dp), content = content)
     }
 }
 
@@ -121,7 +121,8 @@ private fun Page(content: @Composable ColumnScope.() -> Unit) =
 
 @Composable
 fun SettingsScreen(vm: Vm, s: Settings) = Page {
-    Text("Settings", style = MaterialTheme.typography.headlineSmall)
+    Title("Settings")
+    Section("Guide") { GuideContent(vm) }
     Section("Theme") { ThemeSettings(vm, s) }
     Section("App font") { FontSettings(vm, s) }
     Section("Ticket font") { TicketFont(vm, s) }
@@ -149,7 +150,7 @@ fun CalendarScreen(vm: Vm, state: AppState) = Page {
     // Read off the main thread, and again whenever a sync finishes or the list opens.
     val phone by produceState<List<PhoneCalendar>?>(null, access, adding, vm.syncing, link) { value = withContext(Dispatchers.IO) { runCatching { CalendarSync.calendars(c) }.getOrNull() } }
 
-    Text("Calendar", style = MaterialTheme.typography.headlineSmall)
+    Title("Calendar")
     Sheet {
         Row(verticalAlignment = Alignment.CenterVertically) {
             StatusMark(link.mark(), size = 22.dp); Spacer(Modifier.width(10.dp))
@@ -231,9 +232,10 @@ private fun Words(label: String, words: List<String>, save: (List<String>) -> Un
 
 @Composable
 private fun ThemeSettings(vm: Vm, s: Settings) {
-    Check("Colors", s.look != CORK, Modifier.fillMaxWidth(), single = true) { vm.settings { it.copy(look = "colors") } }
+    Check("Colors", s.look == "colors", Modifier.fillMaxWidth(), single = true) { vm.settings { it.copy(look = "colors") } }
     Check("Cork", s.look == CORK, Modifier.fillMaxWidth(), single = true) { vm.settings { it.copy(look = CORK) } }
-    if (s.look != CORK) { Label("Color theme"); ColorSettings(vm, s) }
+    Check("Persona 5", s.look == P5, Modifier.fillMaxWidth(), single = true) { vm.settings { it.copy(look = P5) } }
+    if (s.look == "colors") { Label("Color theme"); ColorSettings(vm, s) }
 }
 
 @Composable

@@ -65,18 +65,25 @@ fun Root(vm: Vm) {
     AppTheme(state.settings) {
         val typing = WindowInsets.isImeVisible
         BackHandler(vm.screen != Screen.HOME) { if (vm.focused != null) vm.focused = null else vm.screen = Screen.HOME }
+        val route = Route(vm.screen, vm.focused?.takeIf { id -> vm.screen == Screen.BACKLOG && state.tickets.any { it.id == id } })
         Box(Modifier.fillMaxSize().board()) {
-            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).imePadding()) {
+            Column(Modifier.fillMaxSize().imePadding()) {
                 // Focusable, so focus rests here instead of jumping into a text field and opening the keyboard.
                 Box(Modifier.weight(1f).fillMaxWidth().focusable()) {
-                    when (vm.screen) {
-                        Screen.HOME -> Home(vm, typing)
-                        Screen.BACKLOG -> state.tickets.find { it.id == vm.focused }?.let { Detail(vm, it) } ?: Backlog(vm, state)
-                        Screen.PRINTER -> PrinterScreen(vm, state.settings)
-                        Screen.CALENDAR -> CalendarScreen(vm, state)
-                        Screen.SETTINGS -> SettingsScreen(vm, state.settings)
+                    val inset = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                    val page: @Composable (Route) -> Unit = { r ->
+                        Box(inset.fillMaxSize()) {
+                            when (r.screen) {
+                                Screen.HOME -> Home(vm, typing)
+                                Screen.BACKLOG -> state.tickets.find { it.id == r.ticket }?.let { Detail(vm, it) } ?: Backlog(vm, state)
+                                Screen.PRINTER -> PrinterScreen(vm, state.settings)
+                                Screen.CALENDAR -> CalendarScreen(vm, state)
+                                Screen.SETTINGS -> SettingsScreen(vm, state.settings)
+                            }
+                        }
                     }
-                    NoticeBar(vm, Modifier.align(Alignment.TopCenter))
+                    if (LocalP5.current) P5Stage(route, Modifier.fillMaxSize(), page) else page(route)
+                    NoticeBar(vm, inset.align(Alignment.TopCenter))
                 }
                 if (!typing) NavBar(vm)
             }
@@ -88,6 +95,7 @@ fun Root(vm: Vm) {
 /** The page background: plain color or cork. */
 @Composable
 private fun Modifier.board(): Modifier {
+    if (LocalP5.current) return background(Color(0xFF0A0A0A))
     if (!LocalCork.current) return background(MaterialTheme.colorScheme.background)
     val tile = androidx.compose.ui.graphics.ImageBitmap.imageResource(R.drawable.cork)
     return background(remember(tile) { ShaderBrush(ImageShader(tile, TileMode.Repeated, TileMode.Repeated)) })
@@ -98,7 +106,8 @@ private fun NoticeBar(vm: Vm, modifier: Modifier) {
     val n = vm.notice ?: return
     LaunchedEffect(n) { delay(if (n.action != null) 8_000 else 4_000); if (vm.notice === n) vm.notice = null }
     val c = MaterialTheme.colorScheme
-    Row(modifier.fillMaxWidth().padding(8.dp).background(c.onSurface).clickable { vm.notice = null }.padding(start = 14.dp).defaultMinSize(minHeight = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+    val look = if (LocalP5.current) key(n) { Modifier.arrive(always = true).jag(Color.White, Color.Black, n.text.hashCode(), rimWidth = 4.dp) } else Modifier.background(c.onSurface)
+    Row(modifier.fillMaxWidth().padding(8.dp).then(look).clickable { vm.notice = null }.padding(start = 14.dp).defaultMinSize(minHeight = 48.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(n.text, Modifier.weight(1f).padding(vertical = 10.dp), color = c.surfaceContainer)
         if (n.action != null) PlainButton(n.action, color = c.surfaceContainer) { vm.notice = null; n.run() }
     }
@@ -109,14 +118,25 @@ private fun NavBar(vm: Vm) {
     val link by vm.link.collectAsState()
     val cal by vm.calLink.collectAsState()
     val front = onBarColor
-    val accent = if (LocalCork.current) front else MaterialTheme.colorScheme.primary
+    val p5 = LocalP5.current
+    val accent = if (p5) Color.Black else if (LocalCork.current) front else MaterialTheme.colorScheme.primary
+    val wiggle = beat(170, p5)
+    val turn = beat(110, p5)
 
     @Composable
     fun RowScope.tab(s: Screen, label: String, icon: Painter, mark: Mark? = null, status: String = "") {
         val on = vm.screen == s
         Column(Modifier.weight(1f).fillMaxHeight().clickable(role = Role.Tab) { vm.focused = null; vm.screen = s }
             .semantics { contentDescription = if (status.isEmpty()) label else "$label: $status" }
-            .drawBehind { if (on) drawRect(accent, size = size.copy(height = 3.dp.toPx())) }, Arrangement.Center, Alignment.CenterHorizontally) {
+            .drawBehind {
+                if (!on) return@drawBehind
+                if (!p5) return@drawBehind drawRect(accent, size = size.copy(height = 3.dp.toPx()))
+                // A white scrap of paper that never quite sits still.
+                val j = wiggle.value % 3; val u = 1.dp.toPx(); val w = size.width; val h = size.height
+                drawPath(androidx.compose.ui.graphics.Path().apply {
+                    moveTo((1 + j) * u, (9 - 2 * j) * u); lineTo(w - 3 * u, (1 + 3 * j) * u); lineTo(w - (5 - 2 * j) * u, h - (5 - j) * u); lineTo((5 - j) * u, h - (1 + 2 * j) * u); close()
+                }, Color.White)
+            }, Arrangement.Center, Alignment.CenterHorizontally) {
             Box(Modifier.width(44.dp), Alignment.Center) {
                 Icon(icon, null, tint = if (on) accent else front.copy(alpha = 0.75f))
                 if (mark != null) StatusMark(mark, Modifier.align(Alignment.TopEnd).offset(y = (-4).dp))
@@ -128,7 +148,7 @@ private fun NavBar(vm: Vm) {
         tab(Screen.BACKLOG, "Backlog", rememberVectorPainter(Icons.AutoMirrored.Filled.List))
         tab(Screen.PRINTER, "Printer", painterResource(R.drawable.ic_print), link.mark(), link.text)
         Box(Modifier.weight(1f), Alignment.Center) {
-            Box(Modifier.size(52.dp).background(MaterialTheme.colorScheme.primary).clickable(role = Role.Button) { vm.focused = null; vm.screen = Screen.HOME }, Alignment.Center) {
+            Box(Modifier.size(52.dp).then(if (p5) Modifier.starButton { turn.value * 1.5f } else Modifier.background(MaterialTheme.colorScheme.primary)).clickable(role = Role.Button) { vm.focused = null; vm.screen = Screen.HOME }, Alignment.Center) {
                 Icon(Icons.Filled.Add, "New ticket", tint = MaterialTheme.colorScheme.onPrimary)
             }
         }
@@ -142,7 +162,7 @@ private fun NavBar(vm: Vm) {
 private fun Preview(bmp: Bitmap, close: () -> Unit) {
     BackHandler { close() }
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.8f)).clickable(remember { MutableInteractionSource() }, null, onClick = close).safeDrawingPadding(), Alignment.Center) {
-        Column(Modifier.padding(horizontal = 12.dp), horizontalAlignment = Alignment.End) {
+        Column(Modifier.padding(horizontal = 12.dp).spinIn(), horizontalAlignment = Alignment.End) {
             IconBtn(close) { Icon(Icons.Filled.Close, "Close preview", Modifier.size(28.dp), tint = Color.White) }
             Column(Modifier.weight(1f, false).verticalScroll(rememberScrollState())) {
                 // Taps on the ticket itself don't close it.
@@ -162,15 +182,16 @@ private fun Home(vm: Vm, typing: Boolean) {
     val focus = LocalFocusManager.current
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp), Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(if (d.editing != null) "Edit ticket" else "New ticket", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+            val title = if (d.editing != null) "Edit ticket" else "New ticket"
+            if (LocalP5.current) Ransom(title, Modifier.weight(1f).padding(end = 10.dp), 44.dp) else Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
             PriorityPicker(d.priority) { vm.draft = vm.draft.copy(priority = it) }
         }
-        NoteField(vm, Modifier.fillMaxWidth().weight(1f))
-        Field(d.sender, { vm.draft = d.copy(sender = it) }, "Sender (optional)", Modifier.fillMaxWidth(),
+        NoteField(vm, Modifier.fillMaxWidth().weight(1f).arrive())
+        Field(d.sender, { vm.draft = d.copy(sender = it) }, "Sender (optional)", Modifier.fillMaxWidth().arrive(),
             KeyboardOptions(KeyboardCapitalization.Words, imeAction = ImeAction.Done), KeyboardActions(onDone = { focus.clearFocus() }))
         // While typing, the keyboard needs this space; the options come back when it closes.
         if (!typing) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.arrive(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 SideButton(d.date?.format(DATE_FMT) ?: "Set a date", Modifier.weight(1.3f), icon = Icons.Filled.DateRange) { pickDate = true }
                 if (d.date != null) {
                     SideButton(d.time?.format(TIME_FMT) ?: "All day", Modifier.weight(1f)) { pickTime = true }
@@ -181,7 +202,7 @@ private fun Home(vm: Vm, typing: Boolean) {
             }
             if (d.date != null) OffsetChips(d.offsets, d.time == null) { vm.draft = vm.draft.copy(offsets = it) }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.arrive(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val m = Modifier.weight(1f).height(52.dp)
             SideButton("Preview", m) { focus.clearFocus(); vm.showPreview() }
             if (d.editing != null) {
@@ -223,7 +244,7 @@ private fun Asterisk(size: Dp, color: Color, modifier: Modifier = Modifier) {
     }
 }
 
-private val priorityColor @Composable get() = if (LocalCork.current) MaterialTheme.colorScheme.primary else Color(0xFFFFC83D)
+private val priorityColor @Composable get() = if (LocalP5.current) Color.White else if (LocalCork.current) MaterialTheme.colorScheme.primary else Color(0xFFFFC83D)
 
 /** The note, with the microphone in its corner. On the cork board it is a sheet of ruled paper. */
 @Composable
@@ -231,14 +252,17 @@ private fun NoteField(vm: Vm, modifier: Modifier) {
     val cork = LocalCork.current
     val c = MaterialTheme.colorScheme
     val note = vm.draft.note
+    // White like a calling card on the Persona 5 look, so its text is dark.
+    val p5 = LocalP5.current
+    val ink = if (p5) Color(0xFF0A0A0A) else c.onSurface
     // Keeps the cursor at the end when the text is replaced from outside, such as by voice.
     var value by remember { mutableStateOf(TextFieldValue(note, TextRange(note.length))) }
     if (value.text != note) value = TextFieldValue(note, TextRange(note.length))
     var before by remember { mutableStateOf("") }
     val voice = rememberVoice({ before = vm.draft.note.trimEnd() }, { t -> vm.draft = vm.draft.copy(note = if (before.isEmpty()) t.replaceFirstChar(Char::uppercase) else "$before $t") }, { vm.message = it })
-    val style = MaterialTheme.typography.titleLarge.copy(color = c.onSurface, lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None))
+    val style = MaterialTheme.typography.titleLarge.copy(color = ink, lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None))
 
-    Box(modifier.then(if (cork) Modifier.shadow(4.dp) else Modifier.border(1.dp, c.outline)).background(c.surfaceContainer)) {
+    Box(modifier.then(if (p5) Modifier.jag(Color.White, ink, 11, 8.dp, 4.dp) else (if (cork) Modifier.shadow(4.dp) else Modifier.border(1.dp, c.outline)).background(c.surfaceContainer))) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val full = maxHeight
             val left = if (cork) 44.dp else 14.dp
@@ -251,7 +275,7 @@ private fun NoteField(vm: Vm, modifier: Modifier) {
                         drawLine(Color(0x88C0392B), Offset(34.dp.toPx(), 0f), Offset(34.dp.toPx(), size.height), 1.5.dp.toPx())
                     }).semantics { contentDescription = "Note" }.padding(start = left, end = 14.dp, top = 12.dp, bottom = 60.dp),
                     textStyle = style, cursorBrush = SolidColor(c.primary), keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
-                    decorationBox = { inner -> if (note.isEmpty()) Text(if (voice.listening) "Listening" else "Write a note", style = style, color = c.onSurfaceVariant); inner() })
+                    decorationBox = { inner -> if (note.isEmpty()) Text(if (voice.listening) "Listening" else "Write a note", style = style, color = if (p5) Color(0xFF6A6A6A) else c.onSurfaceVariant); inner() })
             }
         }
         Box(Modifier.align(Alignment.BottomEnd).padding(8.dp).background(if (voice.listening) c.error else c.primary)) {
@@ -280,7 +304,7 @@ private fun Backlog(vm: Vm, state: AppState) {
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Backlog", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+            Title("Backlog", Modifier.weight(1f))
             IconBtn({ vm.refresh() }, enabled = !vm.busy) { Icon(Icons.Filled.Refresh, "Refresh") }
         }
         Check("Show archived", archived) { archived = !archived }
@@ -309,6 +333,7 @@ private val NOTES = listOf(Color(0xFFFFEE8C), Color(0xFFFFC9D6), Color(0xFFBFE6F
 /** Card on a color theme; a note pinned slightly askew on the cork board, the same way every time. */
 @Composable
 private fun Modifier.note(id: String, tilt: Boolean = true): Modifier {
+    if (LocalP5.current) return arrive().rotate(if (tilt) (Math.floorMod(id.hashCode(), 5) - 2) * 0.7f else 0f).jag(MaterialTheme.colorScheme.surfaceContainer, Color.White, id.hashCode(), 9.dp, 3.dp)
     if (!LocalCork.current) return background(MaterialTheme.colorScheme.surfaceContainer)
     val n = Math.floorMod(id.hashCode(), 1000)
     return (if (tilt) rotate((n % 7 - 3) * 0.6f) else this).drawWithContent {

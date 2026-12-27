@@ -18,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
@@ -51,6 +52,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.time.temporal.WeekFields
 import java.util.Locale
+import kotlin.random.Random
 
 // The app draws its own square controls: Material's are rounded and animate every change.
 
@@ -64,8 +66,13 @@ fun moment(ms: Long): String = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefa
 @Composable
 private fun ButtonBox(onClick: () -> Unit, modifier: Modifier, enabled: Boolean, back: Color, front: Color, border: Color?, content: @Composable RowScope.() -> Unit) =
     CompositionLocalProvider(LocalContentColor provides front) {
-        Row(modifier.alpha(if (enabled) 1f else 0.45f).background(back).then(if (border != null) Modifier.border(1.dp, border) else Modifier)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).defaultMinSize(minHeight = 48.dp).padding(horizontal = 14.dp),
+        val look = when {
+            LocalP5.current && back != Color.Transparent -> Modifier.jag(back, Color.White, remember { Random.nextInt() })
+            border != null -> Modifier.background(back).border(1.dp, border)
+            else -> Modifier.background(back)
+        }
+        Row(modifier.alpha(if (enabled) 1f else 0.45f)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).then(look).defaultMinSize(minHeight = 48.dp).padding(horizontal = 14.dp),
             Arrangement.Center, Alignment.CenterVertically, content)
     }
 
@@ -94,9 +101,11 @@ fun IconBtn(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean
 @Composable
 fun Chip(text: String, on: Boolean, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
-    Box(Modifier.background(if (on) c.primary else c.surfaceContainer).border(1.dp, if (on) c.primary else c.outline)
-        .clickable(role = Role.Checkbox, onClick = onClick).defaultMinSize(minHeight = 40.dp).padding(horizontal = 12.dp), Alignment.Center) {
-        Text(text, style = MaterialTheme.typography.labelLarge, color = if (on) c.onPrimary else c.onSurface, maxLines = 1)
+    val p5 = LocalP5.current
+    val look = if (p5) Modifier.jag(if (on) Color.White else c.surfaceContainer, if (on) Color.Black else Color.White, text.hashCode(), 5.dp, 1.5.dp)
+    else Modifier.background(if (on) c.primary else c.surfaceContainer).border(1.dp, if (on) c.primary else c.outline)
+    Box(Modifier.rotate(if (p5 && on) -2.5f else 0f).clickable(role = Role.Checkbox, onClick = onClick).then(look).defaultMinSize(minHeight = 40.dp).padding(horizontal = 12.dp), Alignment.Center) {
+        Text(text, style = MaterialTheme.typography.labelLarge, color = if (on) (if (p5) Color.Black else c.onPrimary) else c.onSurface, maxLines = 1)
     }
 }
 
@@ -111,7 +120,9 @@ fun Check(text: String, on: Boolean, modifier: Modifier = Modifier, single: Bool
     val c = MaterialTheme.colorScheme
     Row(modifier.clickable(role = if (single) Role.RadioButton else Role.Checkbox, onClick = onClick).defaultMinSize(minHeight = 48.dp)
         .semantics { contentDescription = "$text, ${if (on) "on" else "off"}" }, verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(22.dp).background(if (on) c.primary else c.surfaceContainer).border(1.5.dp, if (on) c.primary else c.outline), Alignment.Center) {
+        val box = if (LocalP5.current) Modifier.rotate(if (on) -6f else 0f).jag(if (on) c.primary else c.surfaceContainer, Color.White, text.hashCode(), 3.dp, 1.5.dp)
+        else Modifier.background(if (on) c.primary else c.surfaceContainer).border(1.5.dp, if (on) c.primary else c.outline)
+        Box(Modifier.size(22.dp).then(box), Alignment.Center) {
             if (on) Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = c.onPrimary)
         }
         Spacer(Modifier.width(12.dp))
@@ -125,10 +136,19 @@ fun Check(text: String, on: Boolean, modifier: Modifier = Modifier, single: Bool
 fun Label(text: String, modifier: Modifier = Modifier) =
     Text(text, modifier, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
+@Composable
+private fun Modifier.sheet() = if (LocalP5.current) jag(MaterialTheme.colorScheme.surfaceContainer, Color.White, remember { Random.nextInt() }, 9.dp, 3.dp)
+else background(MaterialTheme.colorScheme.surfaceContainer)
+
+/** The name of a screen. */
+@Composable
+fun Title(text: String, modifier: Modifier = Modifier) =
+    if (LocalP5.current) Ransom(text, modifier.fillMaxWidth()) else Text(text, modifier, style = MaterialTheme.typography.headlineSmall)
+
 /** A block of settings. On the cork board it is a sheet of paper. */
 @Composable
 fun Sheet(modifier: Modifier = Modifier, spacing: Dp = 12.dp, content: @Composable ColumnScope.() -> Unit) =
-    Column(modifier.fillMaxWidth().then(if (LocalCork.current) Modifier.shadow(3.dp) else Modifier).background(MaterialTheme.colorScheme.surfaceContainer)
+    Column(modifier.fillMaxWidth().arrive().then(if (LocalCork.current) Modifier.shadow(3.dp) else Modifier).sheet()
         .padding(16.dp), Arrangement.spacedBy(spacing), content = content)
 
 @Composable
@@ -137,7 +157,7 @@ fun Field(value: String, set: (String) -> Unit, hint: String, modifier: Modifier
     val style = MaterialTheme.typography.bodyLarge
     BasicTextField(value, set, modifier.semantics { contentDescription = hint }, textStyle = style.copy(color = c.onSurface), singleLine = true,
         keyboardOptions = keyboard, keyboardActions = actions, cursorBrush = SolidColor(c.primary), decorationBox = { inner ->
-            Box(Modifier.background(c.surfaceContainer).border(1.dp, c.outline).defaultMinSize(minHeight = 48.dp).padding(horizontal = 12.dp), Alignment.CenterStart) {
+            Box((if (LocalP5.current) Modifier.jag(c.surfaceContainer, Color.White, hint.hashCode()) else Modifier.background(c.surfaceContainer).border(1.dp, c.outline)).defaultMinSize(minHeight = 48.dp).padding(horizontal = 12.dp), Alignment.CenterStart) {
                 if (value.isEmpty()) Text(hint, style = style, color = c.onSurfaceVariant, maxLines = 1)
                 inner()
             }
@@ -148,7 +168,8 @@ fun Field(value: String, set: (String) -> Unit, hint: String, modifier: Modifier
 fun Popup(title: String, close: () -> Unit, buttons: @Composable RowScope.() -> Unit, content: @Composable ColumnScope.() -> Unit) = Dialog(close) {
     val window = (LocalView.current.parent as? DialogWindowProvider)?.window
     SideEffect { window?.setWindowAnimations(0) }
-    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).border(1.dp, MaterialTheme.colorScheme.outline).padding(16.dp), Arrangement.spacedBy(12.dp)) {
+    val look = if (LocalP5.current) Modifier.padding(8.dp).arrive(always = true).sheet() else Modifier.sheet().border(1.dp, MaterialTheme.colorScheme.outline)
+    Column(Modifier.fillMaxWidth().then(look).padding(16.dp), Arrangement.spacedBy(12.dp)) {
         Text(title, style = MaterialTheme.typography.titleLarge)
         Column(Modifier.weight(1f, false).verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp), content = content)
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp, Alignment.End), content = buttons)
