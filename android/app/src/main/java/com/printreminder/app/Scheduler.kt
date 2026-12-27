@@ -21,7 +21,7 @@ import com.printreminder.app.core.JobState
 import com.printreminder.app.core.Planner
 import kotlinx.coroutines.launch
 
-/** An exact alarm for the next ticket, plus a Wi-Fi retry job while anything is overdue. */
+/** An exact alarm for the next ticket, plus a Wi-Fi retry job while anything is overdue. Neither when background printing is off. */
 object Scheduler {
     private const val RETRY = 1
     private const val FIVE_MINUTES = 5 * 60_000L
@@ -31,6 +31,11 @@ object Scheduler {
         val pending = state.tickets.flatMap { it.jobs }.filter { it.state == JobState.PENDING }
         val alarms = app.getSystemService(AlarmManager::class.java)
         val fire = PendingIntent.getBroadcast(app, 0, Intent(app, AlarmReceiver::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        if (!state.settings.background) {
+            alarms.cancel(fire)
+            app.getSystemService(JobScheduler::class.java).cancel(RETRY)
+            return
+        }
         val next = pending.filter { it.dueAt > now }.minOfOrNull { it.dueAt }
         when {
             next == null -> alarms.cancel(fire)

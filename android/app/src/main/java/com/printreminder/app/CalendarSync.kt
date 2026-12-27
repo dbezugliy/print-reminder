@@ -25,8 +25,8 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
 
-/** A calendar on this phone. [synced] is false when its app was told not to download the events. */
-data class PhoneCalendar(val ref: CalRef, val synced: Boolean)
+/** A calendar on this phone. [synced] is false when its app was told not to download the events. [main] is the account's own calendar. */
+data class PhoneCalendar(val ref: CalRef, val synced: Boolean, val main: Boolean)
 
 enum class CalLink(val text: String) {
     OFF("No calendar connected"), CONNECTED("Connected"), NO_ACCESS("Calendar access is off"),
@@ -45,12 +45,13 @@ object CalendarSync {
 
     fun calendars(c: Context): List<PhoneCalendar> {
         if (!allowed(c)) return emptyList()
-        val cols = arrayOf(Calendars._ID, Calendars.CALENDAR_DISPLAY_NAME, Calendars.ACCOUNT_NAME, Calendars.ACCOUNT_TYPE, Calendars.SYNC_EVENTS)
+        val cols = arrayOf(Calendars._ID, Calendars.CALENDAR_DISPLAY_NAME, Calendars.ACCOUNT_NAME, Calendars.ACCOUNT_TYPE, Calendars.SYNC_EVENTS, Calendars.IS_PRIMARY, Calendars.OWNER_ACCOUNT)
         return c.contentResolver.query(Calendars.CONTENT_URI, cols, null, null, "${Calendars.ACCOUNT_TYPE}, ${Calendars.ACCOUNT_NAME}, ${Calendars.CALENDAR_DISPLAY_NAME}")?.use {
             buildList {
                 while (it.moveToNext()) {
                     val type = it.getString(3) ?: ""
-                    add(PhoneCalendar(CalRef(it.getLong(0), it.getString(1) ?: "Calendar", it.getString(2) ?: "", type), type != GOOGLE || it.getInt(4) == 1))
+                    add(PhoneCalendar(CalRef(it.getLong(0), it.getString(1) ?: "Calendar", it.getString(2) ?: "", type), type != GOOGLE || it.getInt(4) == 1,
+                        it.getInt(5) == 1 || it.getString(6).orEmpty().equals(it.getString(2).orEmpty(), ignoreCase = true)))
                 }
             }
         } ?: emptyList()
@@ -127,6 +128,8 @@ object CalendarSync {
 
     fun schedule(c: Context) {
         val jobs = c.getSystemService(JobScheduler::class.java)
+        // The open app syncs by itself, so with background printing off nothing needs to run.
+        if (!c.app.store.state.value.settings.background) { jobs.cancel(PERIODIC); jobs.cancel(WATCH); return }
         val name = ComponentName(c, CalendarJob::class.java)
         if (jobs.getPendingJob(PERIODIC) == null) jobs.schedule(JobInfo.Builder(PERIODIC, name).setPeriodic(6 * 60 * 60_000L).setPersisted(true).build())
         if (allowed(c) && jobs.getPendingJob(WATCH) == null) watch(c)
@@ -145,7 +148,7 @@ class CalendarJob : JobService() {
         app.scope.launch {
             CalendarSync.run(app)
             jobFinished(params, false)
-            if (params.triggeredContentUris != null || params.triggeredContentAuthorities != null) CalendarSync.watch(app)
+            if (params.triggeredContentUris != null || params.triggeredContentAuthorities != null) CalendarSync.schedule(app)
         }
         return true
     }

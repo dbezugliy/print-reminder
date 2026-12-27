@@ -1,6 +1,7 @@
 package com.printreminder.app
 
 import android.app.Application
+import android.app.NotificationManager
 import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.provider.CalendarContract
@@ -301,6 +302,16 @@ class Vm(application: Application) : AndroidViewModel(application) {
     }
 
     // --- settings ---
+
+    fun setBackground(on: Boolean) {
+        settings { it.copy(background = on) }
+        CalendarSync.schedule(app)
+    }
+
+    fun setAlerts(on: Boolean) {
+        settings { it.copy(alerts = on) }
+        if (!on) app.getSystemService(NotificationManager::class.java).cancelAll()
+    }
 
     fun settings(change: (Settings) -> Settings) {
         val before = state.value.settings

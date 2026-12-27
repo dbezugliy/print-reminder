@@ -74,10 +74,16 @@ class CoreTest {
     // --- storage ---
     @Test fun stateRoundTrips() {
         val s = AppState(listOf(plan(dentist), Ticket("x", "No date \"quoted\"\nline")),
-            Settings(host = "192.168.0.87", calendars = listOf(CalRef(4, "Home", "me", "LOCAL")), calendarDays = 30, includeBirthdays = false, look = "cork", ticketFont = "serif", excludeWords = listOf("gym"), textScale = 1.25f,
+            Settings(host = "192.168.0.87", calendars = listOf(CalRef(4, "Home", "me", "LOCAL")), calendarDays = 30, includeBirthdays = false, look = "cork", ticketFont = "serif", excludeWords = listOf("gym"), textScale = 1.25f, background = false, alerts = false,
                 customThemes = listOf(Palette("c", "Mine", 0xFF000000, 0xFF111111, 0xFFFFFFFF, 0xFFFF8800))),
             mapOf("5@7" to 9L))
         assertEquals(s, Json.read(Json.write(s)))
+    }
+
+    @Test fun backgroundAndAlertsStayOnAfterUpdating() {
+        val old = Json.write(AppState()).replace("\"background\":true", "\"x\":1").replace("\"alerts\":true", "\"y\":1")
+        val s = Json.read(old).settings
+        assertTrue(s.background && s.alerts)
     }
 
     @Test fun oldDefaultsBecomeTheNewOnes() {

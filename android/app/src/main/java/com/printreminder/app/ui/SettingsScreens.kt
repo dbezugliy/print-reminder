@@ -2,10 +2,13 @@ package com.printreminder.app.ui
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.NotificationManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.provider.Settings as SystemSettings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -29,6 +32,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.printreminder.app.*
 import com.printreminder.app.core.AppState
 import com.printreminder.app.core.CalRef
@@ -84,24 +88,55 @@ private fun PrinterSetup(vm: Vm, s: Settings) {
     SideButton("Print test ticket", enabled = s.host.isNotEmpty() && !vm.busy) { vm.testPrint() }
 
     Label("3. Let it print in the background")
-    BackgroundAccess()
+    BackgroundAccess(vm, s)
 }
 
+/** Both are the app's own switches. Android's permissions are asked for once, and only when missing. */
 @SuppressLint("BatteryLife")
 @Composable
-private fun BackgroundAccess() {
+private fun BackgroundAccess(vm: Vm, s: Settings) {
     val c = LocalContext.current
-    var allowed by remember { mutableStateOf(c.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(c.packageName)) }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        allowed = c.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(c.packageName)
+    fun unrestricted() = c.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(c.packageName)
+    fun canAlert() = c.getSystemService(NotificationManager::class.java).let { it.areNotificationsEnabled() && it.getNotificationChannel(CHANNEL_ALERT)?.importance != NotificationManager.IMPORTANCE_NONE }
+    var awake by remember { mutableStateOf(unrestricted()) }
+    var alerts by remember { mutableStateOf(canAlert()) }
+    // Either can also be changed in the phone's settings while this screen is open.
+    LifecycleResumeEffect(Unit) { awake = unrestricted(); alerts = canAlert(); onPauseOrDispose {} }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { awake = unrestricted() }
+    fun alertSettings() = c.startActivity(Intent(SystemSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(SystemSettings.EXTRA_APP_PACKAGE, c.packageName))
+    var asked by remember { mutableLongStateOf(0L) }
+    val notify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        alerts = canAlert()
+        // Android stops showing its question after two refusals and answers "no" at once; only its settings can help then.
+        if (!ok && SystemClock.elapsedRealtime() - asked < 400) alertSettings()
     }
-    val notify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
-    if (allowed) Text("Allowed. Scheduled tickets print while the phone is asleep.")
-    else {
-        Text("Without this, your phone may delay scheduled tickets.")
-        SideButton("Allow background printing") { ask.launch(Intent(SystemSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${c.packageName}"))) }
+
+    if (s.background && awake) {
+        Text("On. Scheduled tickets print while the phone is asleep.")
+        SideButton("Disable background printing") { vm.setBackground(false) }
+    } else {
+        Text(if (s.background) "Without this, your phone may delay scheduled tickets." else "Off. Scheduled tickets wait until you open the app.")
+        SideButton("Allow background printing") {
+            vm.setBackground(true)
+            if (!awake) ask.launch(Intent(SystemSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${c.packageName}")))
+        }
     }
-    if (Build.VERSION.SDK_INT >= 33) SideButton("Allow printer alerts") { notify.launch(Manifest.permission.POST_NOTIFICATIONS) }
+
+    Label("4. Printer alerts")
+    if (s.alerts && alerts) {
+        Text("On. You get a notification when a ticket is stuck or may not have printed.")
+        SideButton("Disable printer alerts") { vm.setAlerts(false) }
+    } else {
+        Text("Off. Problems only show inside the app.")
+        SideButton("Allow printer alerts") {
+            vm.setAlerts(true)
+            if (!alerts) {
+                if (Build.VERSION.SDK_INT >= 33 && c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    asked = SystemClock.elapsedRealtime(); notify.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else alertSettings()
+            }
+        }
+    }
 }
 
 @Composable
@@ -177,12 +212,17 @@ fun CalendarScreen(vm: Vm, state: AppState) = Page {
         }
         if (!adding) MainButton("Connect a calendar") { if (access) adding = true else ask.launch(Manifest.permission.READ_CALENDAR) }
         else {
-            Label("Calendars on this phone")
             val free = phone?.filter { p -> s.calendars.none { CalendarSync.find(it, listOf(p)) != null } }
-            free?.forEach { p ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) { Text(p.ref.name); Label(p.ref.where()) }
-                    SideButton("Connect") { vm.connect(p.ref) }
+            // One entry per account: its own calendar. Classes, holidays and shared calendars stay folded away.
+            phone?.groupBy { it.ref.account to it.ref.type }?.forEach { (key, all) ->
+                val own = all.filter { it.main }.ifEmpty { all }
+                val rest = (all - own.toSet()).filter { it in free.orEmpty() }
+                own.filter { it in free.orEmpty() }.forEach { FreeCalendar(it, vm) }
+                if (rest.isNotEmpty()) key(key) {
+                    var open by remember { mutableStateOf(false) }
+                    if (own.none { it in free.orEmpty() }) Label(all[0].ref.where())
+                    PlainButton("${if (open) "Hide" else "Show"} ${rest.size} other ${if (rest.size == 1) "calendar" else "calendars"}") { open = !open }
+                    if (open) rest.forEach { FreeCalendar(it, vm) }
                 }
             }
             if (free?.isEmpty() == true) Text(if (s.calendars.isEmpty()) "No calendars found." else "All of them are connected.")
@@ -217,6 +257,12 @@ fun CalendarScreen(vm: Vm, state: AppState) = Page {
         SideButton(clock(s.allDayMinutes)) { pick = true }
         if (pick) PickTime(LocalTime.of(s.allDayMinutes / 60, s.allDayMinutes % 60), { pick = false }) { t -> vm.settings { it.copy(allDayMinutes = t.hour * 60 + t.minute) } }
     }
+}
+
+@Composable
+private fun FreeCalendar(p: PhoneCalendar, vm: Vm) = Row(verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.weight(1f)) { Text(p.ref.name); Label(p.ref.where()) }
+    SideButton("Connect") { vm.connect(p.ref) }
 }
 
 @Composable

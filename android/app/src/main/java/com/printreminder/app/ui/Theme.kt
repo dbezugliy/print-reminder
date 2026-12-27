@@ -113,8 +113,10 @@ fun AppTheme(s: Settings, content: @Composable () -> Unit) {
     val heading = remember(s.headingFont) { FontFamily(Fonts.load(c, s.headingFont)) }
     val body = remember(s.bodyFont) { FontFamily(Fonts.load(c, s.bodyFont)) }
     val b = Typography()
-    fun TextStyle.h() = copy(fontFamily = heading, fontWeight = FontWeight.SemiBold, fontSize = fontSize * s.textScale, lineHeight = lineHeight * s.textScale)
-    fun TextStyle.t() = copy(fontFamily = body, fontWeight = if (s.boldText) FontWeight.Bold else fontWeight, fontSize = fontSize * s.textScale, lineHeight = lineHeight * s.textScale)
+    // Without ligatures: the ticket font has capitals only, but its joined "fi" is lowercase. Tickets print without them too.
+    val plain = "'liga' 0, 'clig' 0"
+    fun TextStyle.h() = copy(fontFeatureSettings = plain, fontFamily = heading, fontWeight = FontWeight.SemiBold, fontSize = fontSize * s.textScale, lineHeight = lineHeight * s.textScale)
+    fun TextStyle.t() = copy(fontFeatureSettings = plain, fontFamily = body, fontWeight = if (s.boldText) FontWeight.Bold else fontWeight, fontSize = fontSize * s.textScale, lineHeight = lineHeight * s.textScale)
     MaterialTheme(
         colorScheme = colors,
         typography = Typography(

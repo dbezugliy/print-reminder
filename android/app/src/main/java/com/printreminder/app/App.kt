@@ -168,6 +168,7 @@ class PrintEngine(private val app: App) {
     private fun notifyUnknown(t: Ticket) = alert(t.id.hashCode(), "Did this ticket print?", "${t.note}\nThe connection dropped while printing. Open the app to confirm.")
 
     private fun alert(id: Int, title: String, text: String) {
+        if (!app.store.state.value.settings.alerts) return
         val open = PendingIntent.getActivity(app, 0, Intent(app, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val n = NotificationCompat.Builder(app, CHANNEL_ALERT).setSmallIcon(R.drawable.ic_print).setContentTitle(title)
             .setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text)).setContentIntent(open).setAutoCancel(true).build()

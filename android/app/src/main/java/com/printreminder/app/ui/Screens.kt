@@ -296,26 +296,34 @@ private fun ticking(): Long = produceState(System.currentTimeMillis()) { while (
 @Composable
 private fun Backlog(vm: Vm, state: AppState) {
     var archived by remember { mutableStateOf(false) }
+    var unscheduled by remember { mutableStateOf(false) }
     val now = ticking()
-    val (old, open) = remember(state.tickets, archived) {
+    val (old, open) = remember(state.tickets, archived, unscheduled) {
         val (a, b) = state.tickets.partition { it.archived }
         (if (archived) a.sortedByDescending { t -> t.jobs.maxOf { it.doneAt } } else emptyList()) to
-            b.sortedWith(compareBy({ !it.needsAnswer }, { it.nextDue ?: Long.MAX_VALUE }, { -it.createdAt }))
+            b.filter { !unscheduled || unscheduled(it) }.sortedWith(compareBy({ !it.needsAnswer }, { it.nextDue ?: Long.MAX_VALUE }, { -it.createdAt }))
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Title("Backlog", Modifier.weight(1f))
             IconBtn({ vm.refresh() }, enabled = !vm.busy) { Icon(Icons.Filled.Refresh, "Refresh") }
         }
-        Check("Show archived", archived) { archived = !archived }
+        // Archived adds the printed tickets; Unscheduled narrows the list down, so only one is on at a time.
+        Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+            Check("Archived", archived) { archived = !archived; unscheduled = false }
+            Check("Unscheduled", unscheduled) { unscheduled = !unscheduled; archived = false }
+        }
         if (open.isEmpty() && old.isEmpty()) Box(Modifier.fillMaxSize(), Alignment.Center) {
-            Text("No tickets waiting. Tap + to write one.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(if (unscheduled) "No unscheduled tickets." else "No tickets waiting. Tap + to write one.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else LazyVerticalGrid(GridCells.Adaptive(156.dp), contentPadding = PaddingValues(vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(if (LocalCork.current) 18.dp else 12.dp)) {
             items(open + old, { it.id }) { t -> TicketCard(t, now, { vm.cancelPrint(t.id) }) { vm.focused = t.id } }
         }
     }
 }
+
+/** Saved without a print time, so it stays in the backlog until someone comes back to it. */
+private fun unscheduled(t: Ticket) = !t.archived && !t.needsAnswer && t.nextDue == null && t.jobs.none { it.state == JobState.SENDING }
 
 private fun waiting(t: Ticket, now: Long) = !t.needsAnswer && t.nextDue?.let { it <= now } == true
 
