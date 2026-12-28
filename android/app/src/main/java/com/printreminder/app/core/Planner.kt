@@ -114,8 +114,11 @@ object Planner {
     /** Start of the key of every Google task, followed by its account. */
     const val TASK_KEY = "task/"
 
-    /** [key] stays the same when the event is renamed or moved, so its ticket can follow it. */
-    data class CalEvent(val key: String, val begin: Long, val title: String, val allDay: Boolean, val kind: Kind = Kind.EVENT, val repeating: Boolean = false)
+    /** When a deleted ticket has no date: it stays deleted for as long as its task exists. */
+    const val UNDATED = Long.MAX_VALUE
+
+    /** [key] stays the same when the event is renamed or moved, so its ticket can follow it. Only tasks can lack a [begin]. */
+    data class CalEvent(val key: String, val begin: Long?, val title: String, val allDay: Boolean, val kind: Kind = Kind.EVENT, val repeating: Boolean = false)
 
     private val BIRTHDAY = Regex("birthday|\\bb-?day\\b", RegexOption.IGNORE_CASE)
 
@@ -152,7 +155,7 @@ object Planner {
         val s = state.settings
         val known = state.tickets.mapNotNull { it.calKey }.toSet()
         // The same event often exists in both Google and Samsung Calendar. Keep the copy that already has a ticket.
-        val wanted = events.filter { it.begin < until && accepts(it, s) }
+        val wanted = events.filter { (it.begin == null || it.begin < until) && accepts(it, s) }
             .groupBy { Triple(it.title.trim().lowercase(), it.begin, it.allDay) }.values
             .filter { copies -> copies.none { it.key in state.dismissed } }
             .map { copies -> copies.sortedWith(compareBy({ it.key !in known }, { it.key })).first() }
@@ -164,20 +167,21 @@ object Planner {
             wanted[t.calKey]?.let { return@mapNotNull follow(t, it, s, now, zone) }
             // Deleted from the calendar, filtered out or too far ahead. Events that already happened are left alone.
             val at = t.calAt ?: t.at
-            val upcoming = at != null && if (t.allDay) at >= today else at > now
+            val upcoming = at == null || if (t.allDay) at >= today else at > now
             val done = t.jobs.filter { it.state != JobState.PENDING }
             when {
-                !upcoming || done.size == t.jobs.size -> t
+                !upcoming || done.isNotEmpty() && done.size == t.jobs.size -> t
                 done.isEmpty() -> null
                 else -> t.copy(jobs = done)
             }
         }
         val added = wanted.values.filter { it.key !in known }.map { e ->
             follow(Ticket("cal-${e.key}", "", calKey = e.key, createdAt = now), e, s, now, zone)
-        }.filter { it.jobs.isNotEmpty() }
+        }.filter { it.jobs.isNotEmpty() || it.at == null }
         // A ticket the user deleted stays deleted, also when its event moves to another time.
-        val begins = events.associate { it.key to it.begin }
-        return state.copy(tickets = updated + added, dismissed = state.dismissed.mapValues { begins[it.key] ?: it.value }.filterValues { it >= today })
+        val begins = events.associate { it.key to (it.begin ?: UNDATED) }
+        val dismissed = state.dismissed.mapValues { begins[it.key] ?: it.value }.filter { (key, at) -> at >= today && (at != UNDATED || key in begins || !wasRead(key)) }
+        return state.copy(tickets = updated + added, dismissed = dismissed)
     }
 
     /** Brings a ticket in line with its event. After a manual edit, only what changed in the calendar is applied. */
@@ -191,12 +195,12 @@ object Planner {
             note = if (title != t.calTitle) title else t.note,
             at = if (moved) e.begin else t.at,
             allDay = if (moved) e.allDay else t.allDay,
-            offsets = if (moved && (e.allDay != t.allDay || t.offsets.isEmpty())) usual else t.offsets,
+            offsets = if (e.begin == null && moved) emptyList() else if (moved && (e.allDay != t.allDay || t.offsets.isEmpty())) usual else t.offsets,
         )
         return plan(next.copy(calTitle = title, calAt = e.begin), now, s.allDayMinutes, zone)
     }
 
-    private fun offsetsFor(e: CalEvent, s: Settings) = if (e.allDay) s.allDayOffsets else s.eventOffsets
+    private fun offsetsFor(e: CalEvent, s: Settings) = if (e.begin == null) emptyList() else if (e.allDay) s.allDayOffsets else s.eventOffsets
 
     fun startOf(date: LocalDate, zone: ZoneId = ZoneId.systemDefault()) = date.atStartOfDay(zone).toInstant().toEpochMilli()
 }

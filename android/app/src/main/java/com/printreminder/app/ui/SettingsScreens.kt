@@ -275,7 +275,7 @@ private fun TasksAccess(vm: Vm, s: Settings) {
     vm.consent?.let { screen -> LaunchedEffect(screen) { vm.consent = null; agree.launch(IntentSenderRequest.Builder(screen).build()) } }
 
     Text("Google Tasks", style = MaterialTheme.typography.titleMedium)
-    Label("Unfinished tasks with a date become tickets. Google doesn't share a task's time with other apps, so they print like all-day events.")
+    Label("Tasks with a date print like all-day events, because Google doesn't share a task's time with other apps. Tasks without a date wait in the backlog as unscheduled.")
     s.taskAccounts.forEach { name ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {

@@ -14,7 +14,7 @@ import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.gms.common.api.Scope
 import com.google.android.gms.tasks.Tasks
-import com.printreminder.app.core.DatedTask
+import com.printreminder.app.core.OpenTask
 import com.printreminder.app.core.Planner
 import com.printreminder.app.core.TasksApi
 import com.printreminder.app.core.TasksHttpError
@@ -33,7 +33,7 @@ object GoogleTasks {
     private const val SCOPE = "https://www.googleapis.com/auth/tasks.readonly"
     private const val FRESH_MS = 5 * 60_000L
 
-    private class Read(val tasks: List<DatedTask>, val at: Long)
+    private class Read(val tasks: List<OpenTask>, val at: Long)
     private val cache = java.util.concurrent.ConcurrentHashMap<String, Read>()
     private val trouble = MutableStateFlow<Map<String, String>>(emptyMap())
     /** What is wrong, by account. Accounts that work are left out. */
@@ -70,7 +70,7 @@ object GoogleTasks {
 
     private class SignIn : IOException()
 
-    private fun read(c: Context, name: String, retry: Boolean = true): List<DatedTask> {
+    private fun read(c: Context, name: String, retry: Boolean = true): List<OpenTask> {
         val token = authorize(c, name).let { if (it.hasResolution()) null else it.accessToken } ?: throw SignIn()
         return try { TasksApi(token).open(LocalDate.now().minusDays(1)) } catch (e: TasksHttpError) {
             if (e.code != 401 || !retry) throw e
@@ -81,7 +81,7 @@ object GoogleTasks {
 
     /** Null when the account hasn't been read since the app started. */
     fun events(name: String): List<Planner.CalEvent>? = cache[name]?.tasks?.map {
-        Planner.CalEvent("${prefix(name)}${it.id}", Planner.startOf(it.due), it.title, allDay = true, Planner.Kind.TASK)
+        Planner.CalEvent("${prefix(name)}${it.id}", it.due?.let { d -> Planner.startOf(d) }, it.title, allDay = it.due != null, Planner.Kind.TASK)
     }
 
     fun prefix(name: String) = "${Planner.TASK_KEY}$name/"

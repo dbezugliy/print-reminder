@@ -195,7 +195,7 @@ class CoreTest {
     }
 
     @Test fun deletedCalendarTicketStaysDeleted() {
-        val s = AppState(dismissed = mapOf("1" to meeting.begin))
+        val s = AppState(dismissed = mapOf("1" to meeting.begin!!))
         val later = ev("1", "2026-12-28T10:00", "Meeting")
         val r = merge(s, later)
         assertTrue(r.tickets.isEmpty())
@@ -216,6 +216,35 @@ class CoreTest {
         val s = merge(AppState(settings = Settings(includeAllDay = false)), task("1", "Pay rent", "2026-12-27"))
         assertEquals(listOf(ms("2026-12-27T08:00")), s.tickets.single().jobs.map { it.dueAt })
         assertTrue(merge(s).tickets.isEmpty()) // finished or deleted
+    }
+
+    @Test fun undatedTasksWaitUnscheduledAndKeepADateGivenInTheApp() {
+        val e = Planner.CalEvent("${Planner.TASK_KEY}a@x.com/1", null, "Fix bike", false, Planner.Kind.TASK)
+        val s = merge(AppState(), e)
+        val t = s.tickets.single()
+        assertTrue(t.at == null && t.jobs.isEmpty() && !t.archived)
+        assertEquals(s, merge(s, e))
+        // Scheduled by hand: stays through a sync, and follows a new title.
+        val mine = s.copy(tickets = listOf(plan(t.copy(at = ms("2026-12-27T15:00"), offsets = listOf(60), edited = true))))
+        val after = merge(mine, e.copy(title = "Fix the bike")).tickets.single()
+        assertEquals("Fix the bike", after.note)
+        assertEquals(listOf(ms("2026-12-27T14:00")), after.jobs.map { it.dueAt })
+        // Finished in Google Tasks: gone, unless it couldn't be read.
+        assertTrue(merge(s).tickets.isEmpty())
+        assertTrue(merge(mine).tickets.isEmpty())
+        assertEquals(s.tickets, Planner.mergeCalendar(s, emptyList(), now, until, zone) { false }.tickets)
+        // Gets a date in Google Tasks, and loses it again.
+        val dated = merge(s, task("1", "Fix bike", "2026-12-27"))
+        assertEquals(listOf(ms("2026-12-27T08:00")), dated.tickets.single().jobs.map { it.dueAt })
+        assertEquals(s.tickets, merge(dated, e).tickets)
+    }
+
+    @Test fun deletedUndatedTaskStaysDeletedWhileItExists() {
+        val e = Planner.CalEvent("${Planner.TASK_KEY}a@x.com/1", null, "Fix bike", false, Planner.Kind.TASK)
+        val gone = Json.read(Json.write(AppState(dismissed = mapOf(e.key to Planner.UNDATED))))
+        assertTrue(merge(merge(gone, e), e).tickets.isEmpty())
+        assertEquals(1, Planner.mergeCalendar(gone, emptyList(), now, until, zone) { false }.dismissed.size)
+        assertTrue(merge(gone).dismissed.isEmpty())
     }
 
     @Test fun sourcesThatCannotBeReadKeepTheirTickets() {
@@ -239,14 +268,14 @@ class CoreTest {
                 "L2" in u -> "{}"
                 "pageToken=p%2B2" in u -> """{"items":[{"id":"c","title":"Second page","status":"needsAction","due":"2026-12-31T00:00:00.000Z"}]}"""
                 else -> """{"nextPageToken":"p+2","items":[{"id":"a","title":"Pay rent","status":"needsAction","due":"2026-12-27T00:00:00.000Z"},
-                    {"id":"b","title":"No date","status":"needsAction"},{"id":"d","title":"Done","status":"completed","due":"2026-12-28T00:00:00.000Z"}]}"""
+                    {"id":"b","title":"No date","status":"needsAction"},{"id":"o","title":"Overdue","status":"needsAction","due":"2026-12-01T00:00:00.000Z"},{"id":"d","title":"Done","status":"completed","due":"2026-12-28T00:00:00.000Z"}]}"""
             }.toByteArray()
             x.getOutputStream().write("HTTP/1.1 ${if (ok) "200 OK" else "401 Unauthorized"}\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray() + body)
         } }
         try {
             val base = "http://127.0.0.1:${server.localPort}"
             val day = LocalDate.of(2026, 12, 25)
-            assertEquals(listOf(DatedTask("a", "Pay rent", LocalDate.of(2026, 12, 27)), DatedTask("c", "Second page", LocalDate.of(2026, 12, 31))), TasksApi("good", base).open(day))
+            assertEquals(listOf(OpenTask("a", "Pay rent", LocalDate.of(2026, 12, 27)), OpenTask("b", "No date", null), OpenTask("c", "Second page", LocalDate.of(2026, 12, 31))), TasksApi("good", base).open(day))
             assertTrue(asked.any { "/lists/L%201/" in it })
             assertEquals(401, assertThrows(TasksHttpError::class.java) { TasksApi("old", base).open(day) }.code)
         } finally { server.close() }

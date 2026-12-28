@@ -20,7 +20,7 @@ Calendar tab, Connect a calendar. The app reads the calendars already on the pho
 
 ## Google Tasks
 
-Calendar tab, Connect Google Tasks. Unfinished tasks with a date become tickets and print like all-day events. Google's API gives out a task's date but not its time, and tasks without a date are skipped. The app can only read tasks, never change them.
+Calendar tab, Connect Google Tasks. Unfinished tasks become tickets. Those with a date print like all-day events, since Google's API gives out a task's date but not its time. Those without a date wait in the backlog as unscheduled, where they can be given a date; that date stays in the app. Overdue tasks are skipped. The app can only read tasks, never change them.
 
 Android has no local copy of Google Tasks, so the app asks Google directly, and Google only answers apps registered in a Google Cloud project. One-time setup at https://console.cloud.google.com, free, on any computer:
 

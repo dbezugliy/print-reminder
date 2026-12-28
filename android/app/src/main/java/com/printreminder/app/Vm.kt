@@ -176,7 +176,7 @@ class Vm(application: Application) : AndroidViewModel(application) {
     fun delete(t: Ticket) {
         store.post { s ->
             s.copy(tickets = s.tickets.filter { it.id != t.id },
-                dismissed = if (t.calKey != null) s.dismissed + (t.calKey to (t.calAt ?: t.at ?: 0)) else s.dismissed)
+                dismissed = if (t.calKey != null) s.dismissed + (t.calKey to (t.calAt ?: Planner.UNDATED)) else s.dismissed)
         }
         app.engine.clearAlert()
         focused = null
