@@ -18,7 +18,7 @@ private class Product(val name: String, val about: String, val link: String)
  * Anything narrower than 576 dots would garble tickets, so check that before adding one.
  */
 private val PRINTERS = listOf(
-    Product("Rongta RP850", "The creator of this app uses this printer, and it works for them.", "https://www.amazon.com/dp/B019W8K2T4"),
+    Product("Rongta RP850", "I use this printer.", "https://www.amazon.com/dp/B019W8K2T4"),
     Product("Rongta RP850P", "A close relative of the RP850.", "https://www.amazon.com/dp/B0CJ8YF9MR"),
     Product("Rongta RP332", "Same connections, slightly slower.", "https://www.amazon.com/dp/B096RCQJ6P"),
     Product("Epson TM-T20III, Ethernet model", "A well-known brand. Pick the Ethernet model; the USB and serial one won't work.", "https://www.amazon.com/s?k=Epson+TM-T20III+Ethernet+C31CH51A9972"),

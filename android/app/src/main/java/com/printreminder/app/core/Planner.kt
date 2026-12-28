@@ -109,7 +109,10 @@ object Planner {
         }
     })
 
-    enum class Kind { EVENT, BIRTHDAY, HOLIDAY }
+    enum class Kind { EVENT, BIRTHDAY, HOLIDAY, TASK }
+
+    /** Start of the key of every Google task, followed by its account. */
+    const val TASK_KEY = "task/"
 
     /** [key] stays the same when the event is renamed or moved, so its ticket can follow it. */
     data class CalEvent(val key: String, val begin: Long, val title: String, val allDay: Boolean, val kind: Kind = Kind.EVENT, val repeating: Boolean = false)
@@ -128,6 +131,7 @@ object Planner {
         val kindOk = when (e.kind) {
             Kind.HOLIDAY -> s.includeHolidays
             Kind.BIRTHDAY -> s.includeBirthdays
+            Kind.TASK -> true
             Kind.EVENT -> (s.includeAllDay || !e.allDay) && (s.includeRepeating || !e.repeating)
         }
         if (e.title.isBlank() || !kindOk || hit(s.excludeWords)) return false
@@ -140,8 +144,11 @@ object Planner {
         return startOf(Instant.ofEpochMilli(now).atZone(zone).toLocalDate().plusDays(maxOf(s.calendarDays, longest + 1) + 1L), zone)
     }
 
-    /** Applies the current calendar contents to the backlog. [events] must cover everything from [now] to [until]. */
-    fun mergeCalendar(state: AppState, events: List<CalEvent>, now: Long, until: Long, zone: ZoneId = ZoneId.systemDefault()): AppState {
+    /**
+     * Applies the current calendar and task contents to the backlog. [events] must cover everything from [now] to [until],
+     * except for keys where [wasRead] is false: their source couldn't be read, so their tickets stay as they are.
+     */
+    fun mergeCalendar(state: AppState, events: List<CalEvent>, now: Long, until: Long, zone: ZoneId = ZoneId.systemDefault(), wasRead: (String) -> Boolean = { true }): AppState {
         val s = state.settings
         val known = state.tickets.mapNotNull { it.calKey }.toSet()
         // The same event often exists in both Google and Samsung Calendar. Keep the copy that already has a ticket.
@@ -153,7 +160,7 @@ object Planner {
         val today = startOf(Instant.ofEpochMilli(now).atZone(zone).toLocalDate(), zone)
 
         val updated = state.tickets.mapNotNull { t ->
-            if (t.calKey == null) return@mapNotNull t
+            if (t.calKey == null || !wasRead(t.calKey)) return@mapNotNull t
             wanted[t.calKey]?.let { return@mapNotNull follow(t, it, s, now, zone) }
             // Deleted from the calendar, filtered out or too far ahead. Events that already happened are left alone.
             val at = t.calAt ?: t.at

@@ -70,6 +70,8 @@ data class Settings(
     /** Off means scheduled tickets wait until the app is opened. */
     val background: Boolean = true,
     val alerts: Boolean = true,
+    /** Google accounts whose tasks become tickets. */
+    val taskAccounts: List<String> = emptyList(),
 )
 
 data class AppState(
@@ -133,6 +135,7 @@ object Json {
         .put("includeAllDay", s.includeAllDay).put("includeHolidays", s.includeHolidays)
         .put("includeBirthdays", s.includeBirthdays).put("includeRepeating", s.includeRepeating)
         .put("look", s.look).put("ticketFont", s.ticketFont).put("background", s.background).put("alerts", s.alerts)
+        .put("taskAccounts", JSONArray(s.taskAccounts))
         .put("excludeWords", JSONArray(s.excludeWords)).put("onlyWords", JSONArray(s.onlyWords))
         .put("themeId", s.themeId).put("headingFont", s.headingFont).put("bodyFont", s.bodyFont)
         .put("textScale", s.textScale.toDouble()).put("boldText", s.boldText)
@@ -159,6 +162,7 @@ object Json {
             o.optString("headingFont", d.headingFont), o.optString("bodyFont", d.bodyFont),
             o.optDouble("textScale", 1.0).toFloat(), o.optBoolean("boldText"),
             o.optString("ticketFont", d.ticketFont), o.optBoolean("background", true), o.optBoolean("alerts", true),
+            o.optJSONArray("taskAccounts")?.strings() ?: emptyList(),
         )
     }
 

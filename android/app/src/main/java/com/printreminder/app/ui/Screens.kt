@@ -407,6 +407,6 @@ private fun Detail(vm: Vm, t: Ticket) {
         }
     }
     if (confirm) Popup("Delete this ticket?", { confirm = false }, { PlainButton("Cancel") { confirm = false }; MainButton("Delete") { confirm = false; vm.delete(t) } }) {
-        Text(if (t.calKey != null) "The event stays in your calendar." else "It won't print.")
+        Text(if (t.calKey?.startsWith(com.printreminder.app.core.Planner.TASK_KEY) == true) "The task stays in Google Tasks." else if (t.calKey != null) "The event stays in your calendar." else "It won't print.")
     }
 }

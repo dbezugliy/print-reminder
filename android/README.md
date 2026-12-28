@@ -18,6 +18,19 @@ Calendar tab, Connect a calendar. The app reads the calendars already on the pho
 - Changes to an event update its ticket, also when the ticket was edited by hand: only what changed in the calendar is applied.
 - Deleting a ticket does not delete its event, and the ticket does not come back.
 
+## Google Tasks
+
+Calendar tab, Connect Google Tasks. Unfinished tasks with a date become tickets and print like all-day events. Google's API gives out a task's date but not its time, and tasks without a date are skipped. The app can only read tasks, never change them.
+
+Android has no local copy of Google Tasks, so the app asks Google directly, and Google only answers apps registered in a Google Cloud project. One-time setup at https://console.cloud.google.com, free, on any computer:
+
+1. Create a project, such as "Print Reminder".
+2. APIs & Services, Library: find Google Tasks API and enable it.
+3. Google Auth Platform, Get started: fill in the app name and email. For the audience choose Personal if it is offered: it works only for the account that made the project. For several accounts, or to share the app, choose External. Then add links to a home page and to `PRIVACY.md` on GitHub under Branding, and press Publish app under Audience. Left on "Testing", Google ends the sign-in every 7 days.
+4. Clients, Create client, type Android. Package name `com.printreminder.app`, SHA-1 fingerprint `E2:D0:DE:01:4E:DF:82:B1:D7:53:22:9F:AA:90:A8:5A:FE:1F:99:9D`.
+
+Nothing has to be copied into the app: Google recognises it by its name and signing key. With External, Google may show a "hasn't verified this app" screen when connecting. The test build has another name and key, so it needs an Android client of its own to use Google Tasks.
+
 ## Releasing an update
 
 One-time setup:

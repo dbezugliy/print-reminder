@@ -74,7 +74,7 @@ class CoreTest {
     // --- storage ---
     @Test fun stateRoundTrips() {
         val s = AppState(listOf(plan(dentist), Ticket("x", "No date \"quoted\"\nline")),
-            Settings(host = "192.168.0.87", calendars = listOf(CalRef(4, "Home", "me", "LOCAL")), calendarDays = 30, includeBirthdays = false, look = "cork", ticketFont = "serif", excludeWords = listOf("gym"), textScale = 1.25f, background = false, alerts = false,
+            Settings(host = "192.168.0.87", calendars = listOf(CalRef(4, "Home", "me", "LOCAL")), calendarDays = 30, includeBirthdays = false, look = "cork", ticketFont = "serif", excludeWords = listOf("gym"), textScale = 1.25f, background = false, alerts = false, taskAccounts = listOf("a@x.com"),
                 customThemes = listOf(Palette("c", "Mine", 0xFF000000, 0xFF111111, 0xFFFFFFFF, 0xFFFF8800))),
             mapOf("5@7" to 9L))
         assertEquals(s, Json.read(Json.write(s)))
@@ -206,5 +206,49 @@ class CoreTest {
     @Test fun addingASecondCalendarKeepsTheExistingTicket() {
         val a = merge(AppState(), meeting.copy(key = "5"))
         assertEquals(a, merge(a, meeting.copy(key = "2"), meeting.copy(key = "5")))
+    }
+
+    // --- Google Tasks ---
+    private fun task(id: String, title: String, day: String, account: String = "a@x.com") =
+        Planner.CalEvent("${Planner.TASK_KEY}$account/$id", ms("${day}T00:00"), title, true, Planner.Kind.TASK)
+
+    @Test fun datedTasksPrintLikeAllDayEventsWhateverTheAllDayFilterSays() {
+        val s = merge(AppState(settings = Settings(includeAllDay = false)), task("1", "Pay rent", "2026-12-27"))
+        assertEquals(listOf(ms("2026-12-27T08:00")), s.tickets.single().jobs.map { it.dueAt })
+        assertTrue(merge(s).tickets.isEmpty()) // finished or deleted
+    }
+
+    @Test fun sourcesThatCannotBeReadKeepTheirTickets() {
+        val s = merge(AppState(), task("1", "A", "2026-12-27"), task("2", "B", "2026-12-27", "b@x.com"), Planner.CalEvent("9", ms("2026-12-27T10:00"), "Event", false))
+        assertEquals(3, s.tickets.size)
+        fun left(read: (String) -> Boolean) = Planner.mergeCalendar(s, emptyList(), now, until, zone, read).tickets.map { it.note }
+        assertEquals(listOf("A"), left { !it.startsWith("task/a@x.com/") })
+        assertEquals(listOf("Event"), left { it.startsWith("task/") })
+    }
+
+    @Test fun readsTasksFromEveryListAndPage() {
+        val asked = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val server = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        kotlin.concurrent.thread(isDaemon = true) { while (true) (try { server.accept() } catch (e: java.io.IOException) { break }).use { x ->
+            val head = generateSequence(x.getInputStream().bufferedReader().let { r -> { r.readLine() } }).takeWhile { it.isNotEmpty() }.toList()
+            val u = head[0].split(' ')[1]; asked += u
+            val ok = "Authorization: Bearer good" in head
+            val body = when {
+                !ok -> "{}"
+                "users/@me/lists" in u -> """{"items":[{"id":"L 1"},{"id":"L2"}]}"""
+                "L2" in u -> "{}"
+                "pageToken=p%2B2" in u -> """{"items":[{"id":"c","title":"Second page","status":"needsAction","due":"2026-12-31T00:00:00.000Z"}]}"""
+                else -> """{"nextPageToken":"p+2","items":[{"id":"a","title":"Pay rent","status":"needsAction","due":"2026-12-27T00:00:00.000Z"},
+                    {"id":"b","title":"No date","status":"needsAction"},{"id":"d","title":"Done","status":"completed","due":"2026-12-28T00:00:00.000Z"}]}"""
+            }.toByteArray()
+            x.getOutputStream().write("HTTP/1.1 ${if (ok) "200 OK" else "401 Unauthorized"}\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray() + body)
+        } }
+        try {
+            val base = "http://127.0.0.1:${server.localPort}"
+            val day = LocalDate.of(2026, 12, 25)
+            assertEquals(listOf(DatedTask("a", "Pay rent", LocalDate.of(2026, 12, 27)), DatedTask("c", "Second page", LocalDate.of(2026, 12, 31))), TasksApi("good", base).open(day))
+            assertTrue(asked.any { "/lists/L%201/" in it })
+            assertEquals(401, assertThrows(TasksHttpError::class.java) { TasksApi("old", base).open(day) }.code)
+        } finally { server.close() }
     }
 }

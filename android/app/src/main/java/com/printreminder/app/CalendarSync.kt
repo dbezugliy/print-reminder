@@ -31,6 +31,7 @@ data class PhoneCalendar(val ref: CalRef, val synced: Boolean, val main: Boolean
 enum class CalLink(val text: String) {
     OFF("No calendar connected"), CONNECTED("Connected"), NO_ACCESS("Calendar access is off"),
     MISSING("A calendar is missing"), ERROR("Couldn't read the calendar"),
+    TASKS("Couldn't read Google Tasks"),
 }
 
 /** Reads the calendars on this phone (Google and Samsung alike). Never writes to them. */
@@ -62,10 +63,14 @@ object CalendarSync {
     fun find(ref: CalRef, on: List<PhoneCalendar>) = on.find { it.ref.id == ref.id && it.ref.account == ref.account && it.ref.type == ref.type }
         ?: on.find { it.ref.copy(id = 0) == ref.copy(id = 0) }
 
-    /** Updates the backlog. If the calendars can't be read, the backlog is left as it was. */
+    /** Updates the backlog. Tickets from a calendar or task account that can't be read are left as they were. Uses the internet for tasks, so never on the main thread. */
     @Synchronized
-    fun run(app: App): CalLink {
-        val result = try { sync(app) } catch (e: Exception) { Log.e("CalendarSync", "Read failed", e); CalLink.ERROR }
+    fun run(app: App, force: Boolean = false): CalLink {
+        fun safely() = try { sync(app) } catch (e: Exception) { Log.e("CalendarSync", "Sync failed", e); CalLink.ERROR }
+        val stale = GoogleTasks.stale(app.store.state.value.settings.taskAccounts, force)
+        var result = safely()
+        // The calendar is already up to date by now; tasks follow once Google has answered.
+        if (stale.isNotEmpty()) { GoogleTasks.refresh(app, stale); result = safely() }
         status.value = result
         return result
     }
@@ -74,16 +79,26 @@ object CalendarSync {
         val settings = app.store.state.value.settings
         val now = System.currentTimeMillis()
         val until = Planner.calendarEnd(settings, now)
-        if (settings.calendars.isEmpty()) {
-            app.store.update { Planner.mergeCalendar(it, emptyList(), now, until) }
-            return CalLink.OFF
+        var link = CalLink.OFF
+        // Null means the calendars couldn't be read.
+        var events: List<Planner.CalEvent>? = emptyList()
+        if (settings.calendars.isNotEmpty()) {
+            val access = allowed(app)
+            val phone = if (access) calendars(app) else emptyList()
+            val ids = settings.calendars.mapNotNull { find(it, phone)?.ref?.id }.toSet()
+            events = if (access) try { read(app, now - DAY_MS, until + DAY_MS, ids) } catch (e: Exception) { Log.e("CalendarSync", "Read failed", e); null } else null
+            link = if (!access) CalLink.NO_ACCESS else if (events == null) CalLink.ERROR else if (ids.size < settings.calendars.size) CalLink.MISSING else CalLink.CONNECTED
         }
-        if (!allowed(app)) return CalLink.NO_ACCESS
-        val phone = calendars(app)
-        val ids = settings.calendars.mapNotNull { find(it, phone)?.ref?.id }.toSet()
-        val events = read(app, now - DAY_MS, until + DAY_MS, ids) ?: return CalLink.ERROR
-        app.store.update { Planner.mergeCalendar(it, events, now, until) }
-        return if (ids.size < settings.calendars.size) CalLink.MISSING else CalLink.CONNECTED
+        val tasks = settings.taskAccounts.associateWith { GoogleTasks.events(it) }
+        if (tasks.isNotEmpty() && link in listOf(CalLink.OFF, CalLink.CONNECTED))
+            link = if (tasks.keys.any { it in GoogleTasks.problems.value }) CalLink.TASKS else CalLink.CONNECTED
+        val unread = tasks.filterValues { it == null }.keys.map(GoogleTasks::prefix)
+        app.store.update { s ->
+            Planner.mergeCalendar(s, events.orEmpty() + tasks.values.flatMap { it.orEmpty() }, now, until) { key ->
+                if (key.startsWith(Planner.TASK_KEY)) unread.none(key::startsWith) else events != null
+            }
+        }
+        return link
     }
 
     /** Asks Google and Samsung to fetch changes made on other devices. They arrive later, through [watch] or the open app. */

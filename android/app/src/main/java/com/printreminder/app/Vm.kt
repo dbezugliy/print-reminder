@@ -2,9 +2,12 @@ package com.printreminder.app
 
 import android.app.Application
 import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Intent
 import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.provider.CalendarContract
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -219,7 +222,7 @@ class Vm(application: Application) : AndroidViewModel(application) {
 
     private suspend fun syncCalendar(): CalLink = withContext(Dispatchers.IO) {
         CalendarSync.fetch(app, state.value.settings.calendars)
-        CalendarSync.run(app)
+        CalendarSync.run(app, force = true)
     }
 
     fun refreshCalendar() {
@@ -241,6 +244,41 @@ class Vm(application: Application) : AndroidViewModel(application) {
 
     fun connect(ref: CalRef) = settings { it.copy(calendars = it.calendars.filter { c -> c != ref } + ref) }
     fun disconnect(ref: CalRef) = settings { it.copy(calendars = it.calendars - ref) }
+
+    // --- Google Tasks ---
+
+    var joining by mutableStateOf(false)
+        private set
+    /** Google's own screen, waiting to be shown, where the user agrees to share the tasks. */
+    var consent by mutableStateOf<PendingIntent?>(null)
+
+    /** Connects an account, or asks for [consent] first. */
+    fun connectTasks(account: String) {
+        if (joining) return
+        joining = true
+        viewModelScope.launch {
+            try {
+                val r = withContext(Dispatchers.IO) { GoogleTasks.authorize(app, account) }
+                if (r.hasResolution()) consent = r.pendingIntent else addTasks(account)
+            } catch (e: Exception) { tasksFailed(e) } finally { joining = false }
+        }
+    }
+
+    fun consented(account: String, data: Intent?) {
+        try { if (GoogleTasks.agreed(app, data)) addTasks(account) else message = "Google Tasks wasn't connected." } catch (e: Exception) { tasksFailed(e) }
+    }
+
+    private fun tasksFailed(e: Exception) {
+        Log.w("Vm", "Google Tasks", e)
+        message = GoogleTasks.explain(e)
+    }
+
+    private fun addTasks(account: String) { settings { it.copy(taskAccounts = (it.taskAccounts + account).distinct()) } }
+
+    fun disconnectTasks(account: String) {
+        settings { it.copy(taskAccounts = it.taskAccounts - account) }
+        GoogleTasks.forget(app, account)
+    }
 
     /** While the app is open, follows calendar changes within a second or so. */
     suspend fun watchCalendar() {
@@ -317,7 +355,7 @@ class Vm(application: Application) : AndroidViewModel(application) {
         val before = state.value.settings
         val after = store.post { it.copy(settings = change(it.settings)) }.settings
         if (before.allDayMinutes != after.allDayMinutes) store.post { s -> s.copy(tickets = s.tickets.map { if (it.allDay && !it.archived) planned(it) else it }) }
-        val calendar = { s: Settings -> listOf(s.calendars, s.calendarDays, s.includeBirthdays, s.includeRepeating, s.eventOffsets, s.allDayOffsets, s.includeAllDay, s.includeHolidays, s.excludeWords, s.onlyWords, s.allDayMinutes) }
+        val calendar = { s: Settings -> listOf(s.calendars, s.taskAccounts, s.calendarDays, s.includeBirthdays, s.includeRepeating, s.eventOffsets, s.allDayOffsets, s.includeAllDay, s.includeHolidays, s.excludeWords, s.onlyWords, s.allDayMinutes) }
         if (calendar(before) != calendar(after)) viewModelScope.launch(Dispatchers.IO) { CalendarSync.run(app); CalendarSync.schedule(app) }
     }
 }

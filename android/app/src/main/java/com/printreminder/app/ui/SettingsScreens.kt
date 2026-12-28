@@ -1,6 +1,7 @@
 package com.printreminder.app.ui
 
 import android.Manifest
+import android.accounts.AccountManager
 import android.annotation.SuppressLint
 import android.app.NotificationManager
 import android.content.Intent
@@ -11,6 +12,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.provider.Settings as SystemSettings
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -23,6 +25,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -185,15 +188,16 @@ fun CalendarScreen(vm: Vm, state: AppState) = Page {
     // Read off the main thread, and again whenever a sync finishes or the list opens.
     val phone by produceState<List<PhoneCalendar>?>(null, access, adding, vm.syncing, link) { value = withContext(Dispatchers.IO) { runCatching { CalendarSync.calendars(c) }.getOrNull() } }
 
+    val connected = s.calendars.isNotEmpty() || s.taskAccounts.isNotEmpty()
     Title("Calendar")
     Sheet {
         Row(verticalAlignment = Alignment.CenterVertically) {
             StatusMark(link.mark(), size = 22.dp); Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(link.text, style = MaterialTheme.typography.titleMedium)
-                if (s.calendars.isNotEmpty()) state.tickets.count { it.calKey != null && !it.archived }.let { Label("$it ${if (it == 1) "event" else "events"} in the backlog") }
+                if (connected) state.tickets.count { it.calKey != null && !it.archived }.let { Label("$it ${if (it == 1) "ticket" else "tickets"} in the backlog") }
             }
-            if (s.calendars.isNotEmpty()) SideButton(if (vm.syncing) "Refreshing" else "Refresh", enabled = !vm.syncing) { vm.refreshCalendar() }
+            if (connected) SideButton(if (vm.syncing) "Refreshing" else "Refresh", enabled = !vm.syncing) { vm.refreshCalendar() }
         }
         s.calendars.forEach { ref ->
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -230,9 +234,10 @@ fun CalendarScreen(vm: Vm, state: AppState) = Page {
             SideButton("Done") { adding = false }
         }
     }
+    Sheet { TasksAccess(vm, s) }
     Sheet {
         Text("How far ahead", style = MaterialTheme.typography.titleMedium)
-        Label("Only events in this period become tickets.")
+        Label("Only events and tasks in this period become tickets.")
         Chips { listOf(7 to "1 week", 14 to "2 weeks", 30 to "1 month", 90 to "3 months").forEach { (d, n) -> Chip(n, s.calendarDays == d) { vm.settings { it.copy(calendarDays = d) } } } }
     }
     Sheet {
@@ -243,19 +248,45 @@ fun CalendarScreen(vm: Vm, state: AppState) = Page {
             Check("Other all-day events", s.includeAllDay, Modifier.fillMaxWidth()) { vm.settings { it.copy(includeAllDay = !it.includeAllDay) } }
             Check("Repeating events", s.includeRepeating, Modifier.fillMaxWidth()) { vm.settings { it.copy(includeRepeating = !it.includeRepeating) } }
         }
-        Words("Skip events with these words", s.excludeWords) { w -> vm.settings { it.copy(excludeWords = w) } }
-        Words("Only events with these words", s.onlyWords) { w -> vm.settings { it.copy(onlyWords = w) } }
+        Words("Skip events and tasks with these words", s.excludeWords) { w -> vm.settings { it.copy(excludeWords = w) } }
+        Words("Only events and tasks with these words", s.onlyWords) { w -> vm.settings { it.copy(onlyWords = w) } }
     }
     Sheet {
         var pick by remember { mutableStateOf(false) }
         Text("When to print", style = MaterialTheme.typography.titleMedium)
         Label("Events with a time")
         OffsetChips(s.eventOffsets, false) { v -> if (v.isNotEmpty()) vm.settings { it.copy(eventOffsets = v.sorted()) } }
-        Label("All-day events, such as birthdays")
+        Label("All-day events, birthdays and Google Tasks")
         OffsetChips(s.allDayOffsets, true) { v -> if (v.isNotEmpty()) vm.settings { it.copy(allDayOffsets = v.sorted()) } }
         Label("All-day tickets print at")
         SideButton(clock(s.allDayMinutes)) { pick = true }
         if (pick) PickTime(LocalTime.of(s.allDayMinutes / 60, s.allDayMinutes % 60), { pick = false }) { t -> vm.settings { it.copy(allDayMinutes = t.hour * 60 + t.minute) } }
+    }
+}
+
+@Composable
+private fun TasksAccess(vm: Vm, s: Settings) {
+    val problems by GoogleTasks.problems.collectAsState()
+    var account by rememberSaveable { mutableStateOf("") }
+    val agree = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { if (it.data != null) vm.consented(account, it.data) }
+    val choose = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        r.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)?.let { account = it; vm.connectTasks(it) }
+    }
+    vm.consent?.let { screen -> LaunchedEffect(screen) { vm.consent = null; agree.launch(IntentSenderRequest.Builder(screen).build()) } }
+
+    Text("Google Tasks", style = MaterialTheme.typography.titleMedium)
+    Label("Unfinished tasks with a date become tickets. Google doesn't share a task's time with other apps, so they print like all-day events.")
+    s.taskAccounts.forEach { name ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(name)
+                problems[name]?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+            SideButton("Remove") { vm.disconnectTasks(name) }
+        }
+    }
+    MainButton(if (vm.joining) "Connecting" else if (s.taskAccounts.isEmpty()) "Connect Google Tasks" else "Connect another account", enabled = !vm.joining) {
+        choose.launch(AccountManager.newChooseAccountIntent(null, null, arrayOf(CalendarSync.GOOGLE), null, null, null, null))
     }
 }
 

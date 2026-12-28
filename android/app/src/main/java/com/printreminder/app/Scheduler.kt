@@ -74,8 +74,13 @@ class SystemReceiver : BroadcastReceiver() {
         val app = context.app
         if (intent.action == Intent.ACTION_TIMEZONE_CHANGED) {
             // All-day tickets follow the local day; replan them for the new zone at the next sync.
-            CalendarSync.run(app)
-            app.store.update { s -> s.copy(tickets = s.tickets.map { Planner.plan(it, System.currentTimeMillis(), s.settings.allDayMinutes) }) }
+            val done = goAsync()
+            app.scope.launch {
+                try {
+                    CalendarSync.run(app)
+                    app.store.update { s -> s.copy(tickets = s.tickets.map { Planner.plan(it, System.currentTimeMillis(), s.settings.allDayMinutes) }) }
+                } finally { done.finish() }
+            }
         }
         Scheduler.reschedule(app)
     }
